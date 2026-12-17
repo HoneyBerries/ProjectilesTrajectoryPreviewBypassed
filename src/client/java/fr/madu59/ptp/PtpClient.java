@@ -4,36 +4,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.joml.Vector3f;
 
-import fr.madu59.ptp.config.Option;
-import fr.madu59.ptp.config.SettingsManager;
-import fr.madu59.ptp.config.configscreen.PtpConfigScreen;
-import fr.madu59.ptp.physics.PhysicsStep;
-import fr.madu59.ptp.physics.PreviewImpact;
-import fr.madu59.ptp.physics.ProjectileData;
-import fr.madu59.ptp.registry.ProjectileRegistry;
-import fr.madu59.ptp.util.RenderUtils;
-import fr.madu59.ptp.HandshakeNetworking.HANDSHAKE_C2SPayload;
-import fr.madu59.ptp.HandshakeNetworking.HANDSHAKE_S2CPayload;
-import fr.madu59.ptp.compat.ModCompat;
-
-import com.mojang.blaze3d.platform.InputConstants;
-import com.mojang.blaze3d.vertex.PoseStack;
-
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
@@ -50,12 +27,29 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.PoseStack;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelSubmitContext;
+
+import fr.madu59.ptp.compat.ModCompat;
+import fr.madu59.ptp.config.Option;
+import fr.madu59.ptp.config.SettingsManager;
+import fr.madu59.ptp.config.configscreen.PtpConfigScreen;
+import fr.madu59.ptp.physics.PhysicsStep;
+import fr.madu59.ptp.physics.PreviewImpact;
+import fr.madu59.ptp.physics.ProjectileData;
+import fr.madu59.ptp.registry.ProjectileRegistry;
+import fr.madu59.ptp.util.PlayerUtils;
+import fr.madu59.ptp.util.RenderUtils;
 
 public class PtpClient implements ClientModInitializer {
 
     private static final Minecraft client = Minecraft.getInstance();
-    public static final Logger LOGGER = LogManager.getLogger("ptpClient");
     private static final boolean serverHasMod = true;
     private static KeyMapping itemDropKey;
     private static KeyMapping toggleKey;
@@ -69,34 +63,7 @@ public class PtpClient implements ClientModInitializer {
         ProjectileRegistry.init();
         registerKeyMappings();
 
-        // Reset handshake state on join
-        // ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
-        //     serverHasMod = false;
-        //
-        //     // Always enabled in singleplayer
-        //     if (client.hasSingleplayerServer() || client.getCurrentServer().isLan()) {
-        //         serverHasMod = true;
-        //         return;
-        //     }
-        //
-        //     // Send handshake to server
-        //     if(ClientPlayNetworking.canSend(HANDSHAKE_C2SPayload.ID)) {
-        //         LOGGER.info("[PTP] Sending handshake to server...");
-        //         ClientPlayNetworking.send(new HANDSHAKE_C2SPayload("Check if is installed on server"));
-        //     }
-        //     else{
-        //         LOGGER.info("[PTP] Can't send handshake to server! Server mod might be too old or missing.");
-        //     }
-        // });
-
-        // Receive handshake reply
-        // ClientPlayNetworking.registerGlobalReceiver(HANDSHAKE_S2CPayload.ID,
-        //     (payload, context) -> {
-        //         LOGGER.info("[PTP] Received handshake from server!");
-        //         serverHasMod = true;
-        // });
-        
-        LevelRenderEvents.AFTER_SOLID_FEATURES.register(PtpClient::renderOverlay);
+        LevelRenderEvents.COLLECT_SUBMITS.register(PtpClient::renderTrajectories);
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (toggleKey.consumeClick()) {
@@ -105,8 +72,13 @@ public class PtpClient implements ClientModInitializer {
         });
     }
 
-    public static void renderOverlay(LevelRenderContext context) {
-        Player player = client.player;
+    public static void renderTrajectories(LevelSubmitContext context) {
+        for (Player player : PlayerUtils.getPlayers()){
+            renderTrajectory(context, player);
+        }
+    }
+
+    public static void renderTrajectory(LevelSubmitContext context, Player player) {
         if (player == null) return;
 
         interactionHand = InteractionHand.MAIN_HAND;
@@ -132,7 +104,7 @@ public class PtpClient implements ClientModInitializer {
         }
     }
 
-    private static void showItemTrajectory(LevelRenderContext context, Player player, ProjectileData projectileData, int handMultiplier) {
+    private static void showItemTrajectory(LevelSubmitContext context, Player player, ProjectileData projectileData, int handMultiplier) {
         if(!isEnabled(projectileData)) return;
         float tickProgress = getTickProgress();
         Vec3 eye = player.getEyePosition(tickProgress);
@@ -146,7 +118,7 @@ public class PtpClient implements ClientModInitializer {
         renderTrajectory(context, previewImpact.trajectoryPoints, handToEyeDelta, color, previewImpact.hasHit);
     }
 
-    private static void showProjectileTrajectory(LevelRenderContext context, Player player, List<ProjectileData> projectileDataList, int handMultiplier) {
+    private static void showProjectileTrajectory(LevelSubmitContext context, Player player, List<ProjectileData> projectileDataList, int handMultiplier) {
         float tickProgress = getTickProgress();
         Vec3 eye = player.getEyePosition(tickProgress);
 
@@ -207,7 +179,7 @@ public class PtpClient implements ClientModInitializer {
         return right.scale(handMultiplier * offset.x).add(up.scale(offset.y)).add(forward.scale(offset.z)).add(eye.subtract(startPos));
     }
 
-    private static void renderTrajectory(LevelRenderContext context, List<Vec3> trajectoryPoints, Vec3 handToEyeDelta, int color, boolean hasHit) {
+    private static void renderTrajectory(LevelSubmitContext context, List<Vec3> trajectoryPoints, Vec3 handToEyeDelta, int color, boolean hasHit) {
         Vec3 cam = client.gameRenderer.mainCamera().position();
         PoseStack matrices = context.poseStack();
         RenderType renderType = RenderTypes.LINES;
